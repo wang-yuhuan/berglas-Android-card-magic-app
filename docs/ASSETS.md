@@ -20,8 +20,8 @@ The red and blue card backs were created for this project with an image-generati
 
 ## 牌盒与木桌 / Tuck box and tabletop
 
-牌盒由 Compose 分层绘制，支持红蓝配色。修改 CardArtwork.kt 可调整折盖、侧面与正面；替换素材时应保持图层关系和连接位置。
-The tuck box is drawn in Compose layers with red and blue variants. Edit CardArtwork.kt to adjust the flap, side, and front, preserving layer order and hinge alignment.
+牌盒由 Compose 分层绘制，支持红蓝配色。TuckPrint.kt 用 Canvas 绘制盒面印刷图案，按颜色缓存。牌背预先合成纸纹与油墨效果，整副牌共享。修改 CardArtwork.kt 可调整折盖、侧面与正面；替换素材时应保持图层关系和连接位置。
+The tuck box is drawn in Compose layers with red and blue variants. TuckPrint.kt caches each printed design. All cards share the same textured back. Edit CardArtwork.kt to adjust the flap, side, and front, preserving layer order and hinge alignment.
 
 木桌是程序生成的纹理：artwork/wood_table.svg 为源文件，tools/render-wood.cjs 导出 wood_table.webp。运行时显示静态图片。
 The tabletop is procedurally generated: artwork/wood_table.svg is the source, and tools/render-wood.cjs exports wood_table.webp. Runtime rendering uses a static image.

@@ -14,6 +14,12 @@ The project pins Gradle 8.11.1 through its included wrapper and Kotlin 2.1.20.
 
 Open the repository root, select JDK 17 as the Gradle JDK, install the SDK packages, and sync. Select app and an emulator or a phone with USB debugging enabled, then Run. Let Studio generate local.properties; do not commit local SDK paths.
 
+## 并存体验版 / Side-by-side preview
+
+运行 `./gradlew :app:assemblePreview` 生成 `app/build/outputs/apk/preview/app-preview.apk`。体验版是使用调试签名的独立安装包，包名为 `com.atelier.cards.preview`，可保留原版及其本地数据。
+
+Build with `./gradlew :app:assemblePreview`. The debug-signed preview uses a separate application ID and keeps its own preferences.
+
 ## 命令行 / Command line
 
 设置 JAVA_HOME 指向 JDK 17，通过 ANDROID_HOME 或 local.properties 配置 SDK。
@@ -46,7 +52,7 @@ The APK is exported to dist/AtelierCards-debug.apk. On Windows, non-ASCII projec
 | 路径 / Path | 用途 / Purpose |
 | --- | --- |
 | app/src/main/java/com/atelier/cards/domain | 领域状态与规则 / Domain state and rules |
-| app/src/main/java/com/atelier/cards/data | 偏好与状态恢复 / Preferences and restoration |
+| app/src/main/java/com/atelier/cards/data | 牌组及花色偏好 / Deck and suit preferences |
 | app/src/main/java/com/atelier/cards/ui | 界面、动画与手势 / UI, animations, gestures |
 | app/src/main/assets/cards | 52 张牌面 / 52 card faces |
 | app/src/main/res/drawable-nodpi | 牌背和背景 / Card backs and background |

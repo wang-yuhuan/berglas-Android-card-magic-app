@@ -42,7 +42,8 @@ If no release is available, follow the [development guide](docs/DEVELOPMENT.md).
 1. Launch the app and swipe downward from the center of the tuck box.
 2. Drag an accessible card and release it to leave it in place.
 3. Tap the same card twice with one finger to reveal it.
-4. Double-tap an empty area to spread the deck and retrieve off-screen cards.
+4. Double-tap empty space to spread the whole deck, including off-screen cards. You can disable this gesture before extraction. Settings become unavailable as soon as extraction begins.
+5. The current performance stays in memory. A cold start begins a new performance.
 
 Public documentation covers visible interactions and development without explaining the performance method. Full source is included; publishing source does not keep implementation details confidential.
 
@@ -56,7 +57,7 @@ Contributions to performance, gestures, artwork, accessibility, and device compa
 - [Asset notes](docs/ASSETS.md)
 - [Contribution guide](CONTRIBUTING.md)
 
-Current source version: **2.2.1**. The repository is presented as berglas. The existing application ID, some artwork, and APK filenames retain Atelier naming for compatibility.
+Current source version: **2.5.0**. The repository is presented as berglas. The existing application ID, some artwork, and APK filenames retain Atelier naming for compatibility.
 
 ## License
 

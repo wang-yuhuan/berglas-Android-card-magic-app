@@ -5,7 +5,7 @@
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@drawable/ic_launcher"
-        android:label="纸牌 · Atelier"
+        android:label="${appLabel}"
         android:supportsRtl="true"
         android:theme="@style/Theme.Atelier">
         <activity android:name=".MainActivity" android:exported="true">

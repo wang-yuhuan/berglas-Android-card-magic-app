@@ -1,34 +1,60 @@
 package com.atelier.cards.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import kotlin.random.Random
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.atelier.cards.R
 import com.atelier.cards.domain.DeckColor
 
-@Composable
-fun CardBack(color: DeckColor, modifier: Modifier = Modifier) {
-    Image(painterResource(if (color == DeckColor.RED) R.drawable.back_red else R.drawable.back_blue),
-        null, modifier, contentScale = ContentScale.FillBounds)
+// Shared, deterministic linen embossing. No per-frame noise or bitmap allocation.
+internal val linen by lazy {
+    val random = Random(52)
+    val grain = androidx.core.graphics.createBitmap(128, 128)
+    val pixels = IntArray(128 * 128) { index ->
+        val x = index % 128
+        val y = index / 128
+        val weave = when {
+            (x + y) % 4 == 0 -> 9
+            (x + y) % 4 == 1 -> -8
+            else -> 0
+        }
+        val value = weave + random.nextInt(-12, 13)
+        if (value > 0) (value shl 24) or 0xfff4dd else (-value shl 24) or 0x211804
+    }
+    grain.setPixels(pixels, 0, 128, 0, 0, 128, 128)
+    ShaderBrush(ImageShader(grain.asImageBitmap(), TileMode.Repeated, TileMode.Repeated))
+}
+
+// Rasterize the soft contact shadow once. Scaling this shared texture is
+// inexpensive during the deal and also works on pre-Android 9 devices.
+private val paperShade by lazy {
+    val bitmap = androidx.core.graphics.createBitmap(232, 312)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    val canvas = android.graphics.Canvas(bitmap)
+    paint.setShadowLayer(10f, 3f, 6f, 0x700F0801)
+    canvas.drawRoundRect(16f, 16f, 216f, 296f, 8f, 8f, paint)
+    paint.setShadowLayer(3f, 0f, 2f, 0x650F0801)
+    canvas.drawRoundRect(16f, 16f, 216f, 296f, 8f, 8f, paint)
+    bitmap.asImageBitmap()
+}
+
+internal fun Modifier.paperShadow() = drawBehind {
+    val dx = (size.width * .08f).toInt()
+    val dy = (size.height * (16f / 280f)).toInt()
+    drawImage(paperShade, dstOffset = IntOffset(-dx, -dy),
+        dstSize = IntSize(size.width.toInt() + 2 * dx, size.height.toInt() + 2 * dy))
 }
 
 /** The insert flap and back wall share one hinge and one coordinate system. */
@@ -37,6 +63,7 @@ fun TuckBoxBack(color: DeckColor, bodyHeight: androidx.compose.ui.unit.Dp, modif
     BoxWithConstraints(modifier) {
         val flapHeight = bodyHeight * .22f
         val frontWidth = maxWidth - 9.dp // Exclude the right side panel, like BoxFront.
+        Box(Modifier.fillMaxSize().padding(end = 9.dp).paperShadow())
         BoxLid(color, Modifier.offset(y = -flapHeight).size(frontWidth, flapHeight)
             .testTag("tuck_lid"))
         BoxInterior(Modifier.fillMaxSize().testTag("tuck_interior"))
@@ -67,9 +94,12 @@ private fun BoxLid(color: DeckColor, modifier: Modifier = Modifier) {
             quadraticTo(w, h * .35f, w, h * .43f)
             lineTo(w, h); close()
         }
-        val paper = Brush.verticalGradient(listOf(Color(0xFFF1E8D5), Color(0xFFE7DCC6), Color(0xFFD6C8AC)))
+        val paper = Brush.verticalGradient(
+            0f to Color(0xFFFFF8E5), .28f to Color(0xFFE6D9C0), .32f to Color(0xFFFFF1DB),
+            .72f to Color(0xFFD1BA93), 1f to Color(0xFF897153))
         onDrawBehind {
             drawPath(tongue, paper)
+            drawPath(tongue, linen)
             drawPath(tongue, Color(0xFFB8A88A), style = Stroke(.55.dp.toPx()))
             drawLine(Color.White.copy(alpha = .65f), Offset(shoulder + radius, .8.dp.toPx()),
                 Offset(w - shoulder - radius, .8.dp.toPx()), .55.dp.toPx())
@@ -108,74 +138,71 @@ fun BoxInterior(modifier: Modifier = Modifier) {
     }) { }
 }
 
-private fun spadePath(w: Float, h: Float) = Path().apply {
-    moveTo(w * .5f, h * .05f)
-    cubicTo(w * .34f, h * .29f, w * .06f, h * .40f, w * .06f, h * .61f)
-    cubicTo(w * .06f, h * .86f, w * .39f, h * .88f, w * .49f, h * .68f)
-    cubicTo(w * .47f, h * .82f, w * .42f, h * .89f, w * .34f, h * .94f)
-    lineTo(w * .66f, h * .94f)
-    cubicTo(w * .58f, h * .89f, w * .53f, h * .82f, w * .51f, h * .68f)
-    cubicTo(w * .61f, h * .88f, w * .94f, h * .86f, w * .94f, h * .61f)
-    cubicTo(w * .94f, h * .40f, w * .66f, h * .29f, w * .5f, h * .05f)
-    close()
-}
-
 @Composable
 fun BoxFront(color: DeckColor, modifier: Modifier = Modifier) {
-    val ink = if (color == DeckColor.RED) InkRed else InkBlue
-    Box(modifier.drawWithCache {
-        val side = 9.dp.toPx(); val foot = 5.dp.toPx()
-        val w = size.width - side; val h = size.height - foot
-        val notch = 20.dp.toPx(); val round = 3.dp.toPx()
+    val plate = TuckPrint[color]
+    val red = color == DeckColor.RED
+    Canvas(modifier.drawWithCache {
+        val side = 9.dp.toPx()
+        val foot = 5.dp.toPx()
+        val w = size.width - side
+        val h = size.height - foot
+        val notch = w * .094f
+        val round = w * .012f
         val face = Path().apply {
-            moveTo(round, 0f); lineTo(w / 2 - notch, 0f)
-            cubicTo(w / 2 - notch, 13.dp.toPx(), w / 2 + notch, 13.dp.toPx(), w / 2 + notch, 0f)
-            lineTo(w - round, 0f); quadraticTo(w, 0f, w, round)
-            lineTo(w, h - round); quadraticTo(w, h, w - round, h)
-            lineTo(round, h); quadraticTo(0f, h, 0f, h - round)
-            lineTo(0f, round); quadraticTo(0f, 0f, round, 0f); close()
+            moveTo(round, 0f)
+            lineTo(w / 2 - notch, 0f)
+            cubicTo(w / 2 - notch, notch * .65f, w / 2 + notch, notch * .65f, w / 2 + notch, 0f)
+            lineTo(w - round, 0f)
+            quadraticTo(w, 0f, w, round)
+            lineTo(w, h - round)
+            quadraticTo(w, h, w - round, h)
+            lineTo(round, h)
+            quadraticTo(0f, h, 0f, h - round)
+            lineTo(0f, round)
+            quadraticTo(0f, 0f, round, 0f)
+            close()
         }
         val flank = Path().apply {
-            moveTo(w, 1f); lineTo(size.width, foot); lineTo(size.width, size.height - round)
+            moveTo(w - round, 0f)
+            lineTo(size.width, foot)
+            lineTo(size.width, size.height - round)
             quadraticTo(size.width, size.height, size.width - round, size.height)
-            lineTo(w - round, h); lineTo(w, h - round); close()
+            lineTo(side, size.height)
+            lineTo(0f, h - round)
+            close()
         }
-        val paper = Brush.horizontalGradient(listOf(Color(0xFFE0D4BC), Color(0xFFF7F0DF), Color(0xFFEEE3CE)))
-        val flankInk = Brush.horizontalGradient(listOf(Color(0xFF9E8969), Color(0xFFC9B797)))
-        val inset = 10.dp.toPx()
+        val depth = if (red) Color(0xFF380D17) else Color(0xFF08192C)
+        val edge = if (red) Color(0xFF732331) else Color(0xFF243851)
+        val sideLight = Brush.horizontalGradient(
+            0f to depth, .32f to edge, .85f to depth, 1f to edge, startX = w, endX = size.width)
+        val bevel = Brush.horizontalGradient(
+            0f to Color(0x57FFF1CD), .012f to Color.Transparent,
+            .978f to Color.Transparent, .995f to Color(0x540C0301), 1f to Color(0x9EFFF8DD))
+        val lip = Brush.verticalGradient(0f to Color(0x60FFEBBF), .13f to Color.Transparent,
+            .95f to Color.Transparent, 1f to Color(0x600D0000))
+        val artSize = IntSize(w.toInt(), h.toInt())
         onDrawBehind {
-            drawPath(flank, flankInk)
-            drawPath(face, paper)
-            drawPath(face, Color(0xFFB5A78D), style = Stroke(.55.dp.toPx()))
-            drawLine(Color.White.copy(alpha = .7f), Offset(w - .7.dp.toPx(), 3.dp.toPx()), Offset(w - .7.dp.toPx(), h - 3.dp.toPx()), .65.dp.toPx())
-            drawRect(ink.copy(alpha = .8f), Offset(inset, inset + 4.dp.toPx()), Size(w - 2 * inset, h - 2 * inset - 4.dp.toPx()), style = Stroke(.7.dp.toPx()))
-            val inner = inset + 3.dp.toPx()
-            drawRect(ink.copy(alpha = .32f), Offset(inner, inner + 4.dp.toPx()), Size(w - 2 * inner, h - 2 * inner - 4.dp.toPx()), style = Stroke(.4.dp.toPx()))
-        }
-    }) {
-        Column(Modifier.fillMaxSize().padding(end = 9.dp, bottom = 5.dp).padding(horizontal = 18.dp, vertical = 25.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("ATELIER", color = ink, fontFamily = FontFamily.Serif, fontSize = 22.sp, letterSpacing = 3.sp)
-            Spacer(Modifier.height(4.dp))
-            Text("P L A Y I N G   C A R D S", color = ink.copy(alpha = .75f), fontSize = 6.sp)
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(76.dp, 86.dp).drawWithCache {
-                    val emblem = spadePath(size.width * .56f, size.height * .56f)
-                    onDrawBehind {
-                        drawOval(ink.copy(alpha = .65f), Offset.Zero, size, style = Stroke(.6.dp.toPx()))
-                        drawOval(ink.copy(alpha = .3f), Offset(3.dp.toPx(), 3.dp.toPx()), Size(size.width - 6.dp.toPx(), size.height - 6.dp.toPx()), style = Stroke(.45.dp.toPx()))
-                        with(drawContext.canvas) {
-                            save(); translate(size.width * .22f, size.height * .20f)
-                            drawPath(emblem, Paint().apply { this.color = ink }); restore()
-                        }
-                        drawLine(ink.copy(alpha = .5f), Offset(size.width * .35f, size.height * .84f), Offset(size.width * .65f, size.height * .84f), .5.dp.toPx())
-                    }
-                }) { }
+            // The bottom of the front panel projects past the inside wall.
+            // Keep the top of this contact shadow well below the thumb cut-out.
+            drawImage(paperShade,
+                dstOffset = IntOffset((-w * .068f).toInt(), (h * .07f).toInt()),
+                dstSize = IntSize((w * 1.16f).toInt(), (h * 1.005f).toInt()))
+            // Occlusion under the rim follows the sleeve, including the notch.
+            translate(top = -w * .009f) { drawPath(face, Color(0x342A130A)) }
+            translate(top = -w * .004f) { drawPath(face, Color(0x62211106)) }
+            drawPath(flank, sideLight)
+            drawPath(flank, linen)
+            for (f in listOf(.10f, .13f, .87f, .90f)) {
+                drawLine(Color(0xFFB68B50), Offset(w, h * f), Offset(size.width, h * f + foot), w * .003f)
             }
-            Text("STANDARD  No. 52", color = ink, fontFamily = FontFamily.Serif, fontSize = 9.sp, letterSpacing = 1.sp)
-            Spacer(Modifier.height(5.dp))
-            Text("PREMIUM LINEN FINISH", color = ink.copy(alpha = .55f), fontSize = 5.sp, letterSpacing = 1.sp)
+            clipPath(face) {
+                drawImage(plate, dstSize = artSize)
+                drawRect(linen)
+                drawRect(bevel, size = androidx.compose.ui.geometry.Size(w, h))
+                drawRect(lip)
+            }
+            drawPath(face, Color(0xB9FFE7BA), style = Stroke(w * .0025f))
         }
-    }
+    }) {}
 }
-

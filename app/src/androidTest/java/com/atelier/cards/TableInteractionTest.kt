@@ -10,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.atelier.cards.domain.*
 import com.atelier.cards.ui.AtelierTheme
 import com.atelier.cards.ui.PerformanceTable
+import com.atelier.cards.ui.AtelierApp
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -27,11 +28,10 @@ class TableInteractionTest {
             PerformanceTable(state,
                 onExtract = { second, x, y -> state = state.copy(performance = state.performance.extract(second, Quadrant.at(x, y), state.mapping)) },
                 onExtractionFinished = { state = state.copy(performance = state.performance.extractionFinished()) },
-                onReveal = { id -> state = state.copy(performance = state.performance.reveal(id)) },
+                onReveal = { id -> state = state.copy(performance = state.performance.bringToFront(id).reveal(id)) },
                 onSelect = { id -> state = state.copy(performance = state.performance.bringToFront(id)) },
                 onMove = { id, x, y -> positionCommits++; state = state.copy(performance = state.performance.move(id, x, y)) },
-                onDrop = {}, onSpread = { state = state.copy(performance = state.performance.spread()) },
-                onReset = { state = state.copy(performance = PerformanceState(), round = state.round + 1) },
+                onSpread = { state = state.copy(performance = state.performance.spread()) },
                 onSettings = { state = state.copy(settingsOpen = true) })
         } }
     }
@@ -71,7 +71,6 @@ class TableInteractionTest {
         assertTrue(state.performance.cards.all { it.face == null })
         selected.performTouchInput { doubleClick(Offset(22f, 22f)) }
         compose.waitForIdle()
-        assertEquals(17, state.performance.firstRevealedId)
         assertEquals(state.performance.target, state.performance.cards.first { it.id == 17 }.face)
         selected.performTouchInput { doubleClick(center) }
         assertEquals(1, state.performance.cards.count { it.face != null })
@@ -109,12 +108,17 @@ class TableInteractionTest {
         assertNotEquals(.48f, state.performance.cards.first { it.id == 51 }.y)
     }
 
-    @Test fun blankLongPressOpensSettingsWithoutVisibleControls() {
-        setTable(ready())
+    @Test fun formerSettingsGesturesHaveNoEffectAfterOpening() {
+        val original = ready()
+        setTable(original)
         compose.onNodeWithTag("hidden_controls").assertDoesNotExist()
-        compose.onNodeWithTag("performance_surface").performTouchInput { longClick(Offset(width * .5f, height * .1f)) }
-        assertTrue(state.settingsOpen)
-        assertTrue(state.performance.cards.all { it.face == null })
+        compose.onNodeWithTag("performance_surface").performTouchInput {
+            longClick(Offset(width * .5f, height * .1f))
+            longClick(Offset(width * .5f, height * .94f))
+            swipe(Offset(width * .08f, 80f), Offset(width * .92f, 80f), 1350)
+        }
+        assertFalse(state.settingsOpen)
+        assertEquals(original, state.performance)
     }
 
     @Test fun allLocalFacesDecode() {
@@ -201,5 +205,152 @@ class TableInteractionTest {
         compose.waitForIdle()
         box.assertDoesNotExist()
     }
-}
 
+    @Test fun spreadDisabledStillAllowsCardInteractionWithoutSettings() {
+        state = state.copy(spreadEnabled = false)
+        val original = ready()
+        setTable(original)
+        val surface = compose.onNodeWithTag("performance_surface")
+        surface.performTouchInput {
+            doubleClick(Offset(width * .5f, height * .1f))
+            longClick(Offset(width * .5f, height * .1f))
+            swipe(Offset(width * .08f, 80f), Offset(width * .92f, 80f), 250)
+        }
+        assertEquals(original, state.performance)
+        assertFalse(state.settingsOpen)
+        val card = compose.onNodeWithTag("physical_card_51")
+        card.performTouchInput { swipe(center, center + Offset(-140f, -180f), 350) }
+        assertEquals(1, positionCommits)
+        card.performTouchInput { doubleClick(center) }
+        val revealed = state.performance
+        assertEquals(original.target, revealed.cards[51].face)
+        surface.performTouchInput {
+            swipe(Offset(width * .08f, 80f), Offset(width * .92f, 80f), 1350)
+        }
+        assertFalse(state.settingsOpen)
+        assertEquals(revealed, state.performance)
+    }
+
+    @Test fun spreadTravelsFromStackAndIgnoresTouchesInFlight() {
+        setTable(ready())
+        val surface = compose.onNodeWithTag("performance_surface")
+        val bottom = compose.onNodeWithTag("physical_card_0")
+        val before = bottom.fetchSemanticsNode().boundsInRoot.center
+        compose.mainClock.autoAdvance = false
+        surface.performTouchInput { doubleClick(Offset(width * .5f, height * .1f)) }
+        compose.mainClock.advanceTimeBy(165)
+        val during = bottom.fetchSemanticsNode().boundsInRoot.center
+        surface.performTouchInput { doubleClick(center) }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        val after = bottom.fetchSemanticsNode().boundsInRoot.center
+        assertTrue(during.x < before.x && during.x > after.x)
+        assertTrue(state.performance.cards.all { it.face == null })
+    }
+
+    @Test fun shortPullMovesSleeveThenReturnsWithoutSelecting() {
+        setTable()
+        val table = compose.onNodeWithTag("performance_surface")
+        val box = compose.onNodeWithTag("tuck_box")
+        val top = box.fetchSemanticsNode().boundsInRoot.top
+        table.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 54f), 100)
+        }
+        compose.waitForIdle()
+        assertTrue(box.fetchSemanticsNode().boundsInRoot.top > top + 5f)
+        table.performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(top, box.fetchSemanticsNode().boundsInRoot.top, 1f)
+        assertEquals(Phase.BOXED, state.performance.phase)
+        assertNull(state.performance.target)
+    }
+
+    @Test fun secondFingerCannotMoveAnotherCardDuringDrag() {
+        val initial = ready().move(51, .25f, .22f)
+        setTable(initial)
+        compose.onNodeWithTag("performance_surface").performTouchInput {
+            down(0, Offset(width * .25f, height * .22f))
+            moveBy(0, Offset(100f, 100f))
+            down(1, Offset(width * .5f, height * .48f))
+            moveBy(1, Offset(180f, 180f))
+            up(1)
+            up(0)
+        }
+        assertEquals(1, positionCommits)
+        assertEquals(initial.cards[50], state.performance.cards[50])
+        assertTrue(state.performance.cards[51].x > initial.cards[51].x)
+    }
+
+    @Test fun settingsAvailableOnlyBeforeExtraction() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as android.app.Application
+        val model = PerformanceViewModel(app)
+        compose.setContent { AtelierApp(model) }
+        compose.onNodeWithTag("hidden_controls").performTouchInput { longClick(center) }
+        compose.onNodeWithText("演出准备").assertExists()
+        compose.onNodeWithText("1.3 秒", substring = true).assertExists()
+        compose.onNodeWithText("重新开始").assertDoesNotExist()
+        compose.onNodeWithText("完成").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("performance_surface").performTouchInput {
+            swipe(center, center + Offset(0f, height * .25f), 450)
+        }
+        compose.waitForIdle()
+        assertEquals(Phase.READY, model.state.value.performance.phase)
+        compose.onNodeWithTag("physical_card_51").performTouchInput { doubleClick(center) }
+        compose.waitForIdle()
+        assertEquals(Phase.REVEALED, model.state.value.performance.phase)
+        compose.onNodeWithTag("performance_surface").performTouchInput {
+            longClick(Offset(width * .5f, height * .1f))
+            swipe(Offset(width * .08f, 80f), Offset(width * .92f, 80f), 1300)
+        }
+        compose.onNodeWithText("演出准备").assertDoesNotExist()
+        compose.onNodeWithTag("hidden_controls").assertDoesNotExist()
+        assertFalse(model.state.value.settingsOpen)
+    }
+
+    @Test fun lateCallbacksCannotChangeSettingsInAnyOpenPhase() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as android.app.Application
+        val model = PerformanceViewModel(app)
+        compose.runOnIdle {
+            model.openSettings()
+            model.extract(21, .4f, .4f)
+            assertTrue(model.state.value.boxed)
+            model.closeSettings()
+            model.extract(21, .4f, .4f)
+            for (phase in listOf(Phase.EXTRACTING, Phase.READY, Phase.REVEALED)) {
+                val before = model.state.value
+                assertEquals(phase, before.performance.phase)
+                model.openSettings()
+                model.setColor(if (before.color == DeckColor.RED) DeckColor.BLUE else DeckColor.RED)
+                model.assignSuit(Quadrant.TOP_LEFT, before.mapping[Quadrant.BOTTOM_RIGHT])
+                model.setSpreadEnabled(false)
+                model.setRehearsal(true)
+                assertEquals(before, model.state.value)
+                if (phase == Phase.EXTRACTING) model.extractionFinished() else model.reveal(5)
+            }
+            val fresh = PerformanceViewModel(app).state.value
+            assertTrue(fresh.boxed)
+            assertEquals(model.state.value.color, fresh.color)
+            assertEquals(model.state.value.mapping, fresh.mapping)
+        }
+    }
+
+    @Test fun pullUsesUpdatedClockWithoutAResetGesture() {
+        setTable()
+        compose.onNodeWithTag("hidden_controls").performTouchInput { doubleClick(center) }
+        compose.waitForIdle()
+        assertFalse(state.settingsOpen)
+        val table = compose.onNodeWithTag("performance_surface")
+        val box = compose.onNodeWithTag("tuck_box")
+        val start = box.fetchSemanticsNode().boundsInRoot.top
+        table.performTouchInput { down(center); moveBy(Offset(0f, 50f)) }
+        compose.waitForIdle()
+        assertTrue(box.fetchSemanticsNode().boundsInRoot.top > start + 5f)
+        compose.runOnIdle { state = state.copy(secretSecond = 23) }
+        compose.waitForIdle()
+        table.performTouchInput { moveBy(Offset(0f, 350f)); up() }
+        compose.waitForIdle()
+        assertEquals(Rank.KING, state.performance.target?.rank)
+    }
+}

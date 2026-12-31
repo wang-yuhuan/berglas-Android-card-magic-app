@@ -1,6 +1,5 @@
 package com.atelier.cards.domain
 
-import com.atelier.cards.data.PerformanceSnapshot
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.random.Random
@@ -10,10 +9,10 @@ class DeckRulesTest {
         PerformanceState().extract(second, quadrant, SuitMapping()).extractionFinished()
 
     @Test fun clockBoundariesAndRanksAreExact() {
-        assertEquals(11, SecretClock.secondAt(1499))
-        assertEquals(12, SecretClock.secondAt(1500))
-        assertEquals(23, SecretClock.secondAt(19499))
-        assertEquals(11, SecretClock.secondAt(19500))
+        assertEquals(11, SecretClock.secondAt(1299))
+        assertEquals(12, SecretClock.secondAt(1300))
+        assertEquals(23, SecretClock.secondAt(16899))
+        assertEquals(11, SecretClock.secondAt(16900))
         assertEquals(11, SecretClock.secondAt(-1))
         assertEquals(listOf("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"),
             (11..23).map { SecretClock.rankFor(it).label })
@@ -23,7 +22,6 @@ class DeckRulesTest {
         for (second in 11..23) for (quadrant in Quadrant.entries) for (id in 0..51) {
             val deck = ready(second, quadrant).reveal(id)
             assertEquals(PlayingCard(Rank.entries[second - 11], Suit.entries[quadrant.ordinal]), deck.cards.first { it.id == id }.face)
-            assertEquals(id, deck.firstRevealedId)
             assertEquals(1, deck.cards.count { it.face != null })
         }
     }
@@ -87,32 +85,17 @@ class DeckRulesTest {
         assertEquals(extracting, extracting.extract(11, Quadrant.TOP_LEFT, SuitMapping()))
     }
 
-    @Test fun snapshotRestoresAllPositionsFacesAndOrdering() {
-        var state = ready().spread().reveal(42).reveal(5, Random(1)).move(42, .16f, .78f).bringToFront(5)
-        state = PerformanceSnapshot.decode(PerformanceSnapshot.encode(state))
-        assertEquals(.16f, state.cards.first { it.id == 42 }.x)
-        assertEquals(state.target, state.cards.first { it.id == 42 }.face)
-        assertEquals(42, state.firstRevealedId)
-        assertEquals(51, state.cards.first { it.id == 5 }.z)
-        val next = state.reveal(8)
-        assertEquals(3, next.cards.mapNotNull { it.face }.toSet().size)
-        assertNotEquals(state.target, next.cards.first { it.id == 8 }.face)
-    }
-
-    @Test fun snapshotRoundTripAndResetForEveryPhase() {
-        val boxed = PerformanceState()
-        val extracting = boxed.extract(21, Quadrant.BOTTOM_LEFT, SuitMapping())
-        for (state in listOf(boxed, extracting, extracting.extractionFinished(), extracting.extractionFinished().reveal(0))) {
-            assertEquals(state, PerformanceSnapshot.decode(PerformanceSnapshot.encode(state)))
-        }
-        assertTrue(PerformanceState().cards.all { it.face == null })
-        assertNull(PerformanceState().firstRevealedId)
+    @Test fun extractionCannotChangeTargetOrReturnToBox() {
+        val start = ready().reveal(5)
+        assertSame(start, start.extract(11, Quadrant.BOTTOM_LEFT, SuitMapping()))
+        assertSame(start, start.extractionFinished())
+        assertEquals(start.target, start.spread().cards[5].face)
+        assertEquals(Phase.REVEALED, start.move(5, .3f, .2f).spread().phase)
     }
 
     @Test fun offscreenCardsKeepIdentityAndCanBeRecovered() {
         val state = ready().move(6, -2f, 3f)
         assertEquals(-2f, state.cards[6].x); assertEquals(3f, state.cards[6].y)
-        assertEquals(state, PerformanceSnapshot.decode(PerformanceSnapshot.encode(state)))
         assertTrue(state.spread().cards.all { it.x in 0f..1f && it.y in 0f..1f })
         assertEquals(state, state.move(6, Float.NaN, 0f))
     }
@@ -140,5 +123,46 @@ class DeckRulesTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun duplicateMappingRejected() { SuitMapping(List(4) { Suit.SPADES }) }
-}
 
+    @Test fun spreadPreservesIdentitiesAndFitsCardBoundsEvenOnSquareScreens() {
+        val before = ready().reveal(33).bringToFront(33).move(17, -.4f, 1.4f)
+        val spread = before.spread()
+        assertEquals(before.target, spread.target)
+        assertEquals(before.cards.map { Triple(it.id, it.z, it.face) },
+            spread.cards.map { Triple(it.id, it.z, it.face) })
+        assertEquals(52, spread.cards.map { it.x to it.y }.distinct().size)
+        assertTrue(spread.cards.all { it.x in .23f.. .77f && it.y in .23f.. .77f })
+        assertEquals(spread, spread.spread())
+        assertSame(before, before.bringToFront(33))
+    }
+
+    @Test fun everyTickAndLateWakeupKeepThe1300msBeat() {
+        for (tick in 0L..1300L) {
+            val expected = 11 + (tick % 13).toInt()
+            for (late in listOf(0L, 17L, 1299L)) {
+                val time = tick * 1300 + late
+                assertEquals(expected, SecretClock.secondAt(time))
+                assertEquals(1300L - late, SecretClock.delayToNextTick(time))
+            }
+        }
+    }
+
+    @Test fun stackKeepsUnderlyingCardForFlipAndExcludesDraggedCard() {
+        val deck = ready()
+        val stacked = DeckLayers(deck.cards, null)
+        assertEquals(50, stacked.covered.count { it })
+        assertEquals(50, stacked.paperCount[0])
+        assertEquals(1, stacked.paperCount.count { it > 0 })
+        assertFalse(stacked.covered[50])
+        assertFalse(stacked.covered[51])
+        assertTrue(stacked.shadow[0])
+        val moving = DeckLayers(deck.cards, 51)
+        assertEquals(49, moving.paperCount[0])
+        assertFalse(moving.covered[49])
+        assertTrue(moving.shadow[51])
+        val spread = DeckLayers(deck.spread().cards, null)
+        assertFalse(spread.covered.any { it })
+        assertTrue(spread.shadow.all { it })
+        assertFalse(DeckLayers(deck.reveal(4).cards, null).covered[4])
+    }
+}

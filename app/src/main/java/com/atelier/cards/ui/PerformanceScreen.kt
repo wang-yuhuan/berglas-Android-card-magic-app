@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -33,6 +34,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.atelier.cards.PerformanceViewModel
 import com.atelier.cards.TableState
 import com.atelier.cards.domain.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 
 @Composable
@@ -42,9 +45,9 @@ fun AtelierApp(model: PerformanceViewModel = viewModel()) {
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.pauseClock() }
     AtelierTheme {
         PerformanceTable(state, model::extract, model::extractionFinished, model::reveal,
-            model::bringToFront, model::moveCard, model::dropCard, model::spreadCards, model::reset, model::openSettings)
-        if (state.settingsOpen) SettingsSheet(state, model::closeSettings, model::setColor,
-            model::assignSuit, model::setRehearsal, { model.reset(); model.closeSettings() })
+            model::bringToFront, model::moveCard, model::spreadCards, model::openSettings)
+        if (state.preparing) SettingsSheet(state, model::closeSettings, model::setColor,
+            model::assignSuit, model::setSpreadEnabled, model::setRehearsal)
     }
 }
 
@@ -52,16 +55,27 @@ fun AtelierApp(model: PerformanceViewModel = viewModel()) {
 fun PerformanceTable(
     state: TableState, onExtract: (Int, Float, Float) -> Unit, onExtractionFinished: () -> Unit,
     onReveal: (Int) -> Unit, onSelect: (Int) -> Unit, onMove: (Int, Float, Float) -> Unit,
-    onDrop: () -> Unit, onSpread: () -> Unit, onReset: () -> Unit, onSettings: () -> Unit,
+    onSpread: () -> Unit, onSettings: () -> Unit,
 ) {
     val current by rememberUpdatedState(state)
     val extract by rememberUpdatedState(onExtract)
     val spread by rememberUpdatedState(onSpread)
-    val settings by rememberUpdatedState(onSettings)
-    val boxed = state.performance.phase == Phase.BOXED
-    val interactive = state.performance.canInteract && !state.settingsOpen
+    val boxed = state.boxed
+    var spreadMotion by remember { mutableStateOf<SpreadMotion?>(null) }
+    LaunchedEffect(spreadMotion) {
+        val motion = spreadMotion ?: return@LaunchedEffect
+        motion.progress.animateTo(1f, tween(520, easing = LinearEasing))
+        spreadMotion = null
+    }
+    val interactive = state.performance.canInteract && spreadMotion == null
     BoxWithConstraints(Modifier.fillMaxSize().background(Felt).testTag("performance_surface")) {
-        Image(painterResource(R.drawable.wood_table), null, Modifier.fillMaxSize().testTag("wood_background"), contentScale = ContentScale.Crop)
+        Image(painterResource(R.drawable.wood_table), null, Modifier.fillMaxSize().testTag("wood_background")
+            .drawWithCache {
+                val light = Brush.radialGradient(
+                    0f to Color(0x14FFDC9E), .48f to Color.Transparent, 1f to Color(0x670F0704),
+                    center = Offset(size.width * .46f, size.height * .43f), radius = size.maxDimension * .65f)
+                onDrawWithContent { drawContent(); drawRect(light) }
+            }, contentScale = ContentScale.Crop)
         val stageHeight = maxHeight
         val density = LocalDensity.current
         val cutoutTop = WindowInsets.displayCutout.getTop(density)
@@ -76,11 +90,26 @@ fun PerformanceTable(
         val halfWidth = (boxCardWidth.value + 32f) / (2 * maxWidth.value)
         val halfHeight = boxCardHeight.value * .60f / maxHeight.value
         val zone = ExtractionZone(.5f - halfWidth, .48f - halfHeight, .5f + halfWidth, .48f + halfHeight)
+        val pull = remember { mutableFloatStateOf(0f) }
+        val scope = rememberCoroutineScope()
+        var recoil by remember { mutableStateOf<Job?>(null) }
         Box(Modifier.fillMaxSize()
-            .extractDownward(boxed && !state.settingsOpen, zone) { x, y -> extract(current.secretSecond, x, y) }
-            .blankTableGestures(interactive, { spread() }, { settings() })) {
+            .extractDownward(boxed && !state.settingsOpen, zone, onPull = { fraction ->
+                recoil?.cancel()
+                pull.floatValue = fraction
+            }, onRelease = {
+                if (pull.floatValue > 0f) recoil = scope.launch {
+                    animate(pull.floatValue, 0f, animationSpec = tween(170)) { value, _ ->
+                        pull.floatValue = value
+                    }
+                }
+            }) { x, y -> extract(current.secretSecond, x, y) }
+            .singleCardTouch(interactive)
+            .spreadOnDoubleTap(interactive && state.spreadEnabled) {
+                spreadMotion = SpreadMotion(current.performance.cards)
+                spread()
+            }) {
             if (boxed) {
-
                 Row(Modifier.fillMaxWidth()
                     .padding(top = headerInset)
                     .padding(horizontal = 18.dp, vertical = 6.dp).testTag("branding"),
@@ -97,56 +126,57 @@ fun PerformanceTable(
                         letterSpacing = .8.sp, textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 }
             }
-            key(state.round) {
-                val phase = state.performance.phase
-                val extraction = remember { Animatable(if (phase == Phase.BOXED || phase == Phase.EXTRACTING) 0f else 1f) }
-                val finish by rememberUpdatedState(onExtractionFinished)
-                LaunchedEffect(phase) {
-                    if (phase == Phase.EXTRACTING) {
-                        extraction.animateTo(1f, tween(540, easing = FastOutSlowInEasing))
-                        finish()
-                    }
+            val phase = state.performance.phase
+            val extraction = remember { Animatable(if (phase == Phase.BOXED || phase == Phase.EXTRACTING) 0f else 1f) }
+            val finish by rememberUpdatedState(onExtractionFinished)
+            LaunchedEffect(phase) {
+                if (phase == Phase.EXTRACTING) {
+                    extraction.animateTo(1f, tween(500, easing = CubicBezierEasing(.25f, .06f, .18f, 1f)))
+                    finish()
                 }
-                val sleeveVisible = phase == Phase.BOXED || phase == Phase.EXTRACTING
-                // Read animation values only inside render-layer blocks: no per-frame sizing/layout.
-                val sleeveMotion = Modifier.graphicsLayer {
+            }
+            val sleeveVisible = phase == Phase.BOXED || phase == Phase.EXTRACTING
+            // Read animation values only inside render-layer blocks: no per-frame sizing/layout.
+            val sleeveMotion = Modifier.graphicsLayer {
+                val p = extraction.value
+                translationY = stageHeight.toPx() * .88f * p + 36.dp.toPx() * pull.floatValue * (1f - p)
+                rotationZ = 1.5f * p + .5f * pull.floatValue * (1f - p)
+            }
+            if (sleeveVisible) {
+                Box(Modifier.fillMaxSize().then(sleeveMotion)) {
+                    TuckBoxBack(state.color, boxCardHeight, Modifier.align(Alignment.Center)
+                        .offset(y = -stageHeight * .02f + boxCardHeight * .08f)
+                        .size(boxCardWidth + 32.dp, boxCardHeight))
+                }
+            }
+            PhysicalCards(state.performance.cards, state.color, freeCardWidth, interactive,
+                onReveal, onSelect, onMove,
+                Modifier.fillMaxSize().graphicsLayer {
                     val p = extraction.value
-                    translationY = stageHeight.toPx() * 1.05f * p
-                    alpha = 1f
-                    rotationZ = 1.5f * p
-                }
-                if (sleeveVisible) {
-                    Box(Modifier.fillMaxSize().then(sleeveMotion)) {
-                        TuckBoxBack(state.color, boxCardHeight, Modifier.align(Alignment.Center)
-                            .offset(y = -stageHeight * .02f + boxCardHeight * .08f)
-                            .size(boxCardWidth + 32.dp, boxCardHeight))
-                    }
-                }
-                PhysicalCards(state.performance.cards, state.color, freeCardWidth, interactive,
-                    onReveal, onSelect, onMove, onDrop,
-                    Modifier.fillMaxSize().graphicsLayer {
-                        val p = extraction.value
-                        val initialScale = boxCardWidth / freeCardWidth
-                        scaleX = initialScale + (1f - initialScale) * p
-                        scaleY = scaleX
-                        transformOrigin = TransformOrigin(.5f, .48f)
-                        translationY = -kotlin.math.sin(p * Math.PI).toFloat() * 5.dp.toPx()
-                    }.testTag("card_table"))
-                if (sleeveVisible) {
-                    Box(Modifier.fillMaxSize().then(sleeveMotion)) {
-                        BoxFront(state.color, Modifier.align(Alignment.Center)
-                            .offset(y = -stageHeight * .02f + boxCardHeight * .255f)
-                            .size(boxCardWidth + 32.dp, boxCardHeight * .90f)
-                            .testTag("tuck_box"))
-                    }
+                    val initialScale = boxCardWidth / freeCardWidth
+                    scaleX = initialScale + (1f - initialScale) * p
+                    scaleY = scaleX
+                    transformOrigin = TransformOrigin(.5f, .48f)
+                    // Align cards with the front panel, leaving room for the box spine.
+                    translationX = -5.dp.toPx() * (1f - p)
+                    rotationZ = 2.35f * (1f - p)
+                    translationY = -kotlin.math.sin(p * Math.PI).toFloat() * 5.dp.toPx()
+                }.testTag("card_table"),
+                state.performance.target, spreadMotion)
+            if (sleeveVisible) {
+                Box(Modifier.fillMaxSize().then(sleeveMotion)) {
+                    BoxFront(state.color, Modifier.align(Alignment.Center)
+                        .offset(y = -stageHeight * .02f + boxCardHeight * .255f)
+                        .size(boxCardWidth + 32.dp, boxCardHeight * .90f)
+                        .testTag("tuck_box"))
                 }
             }
             if (boxed && state.rehearsal) RehearsalOverlay(state, zone, Modifier.fillMaxSize())
             if (boxed) {
                 Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 18.dp)
                     .size(104.dp, 52.dp).testTag("hidden_controls").clearAndSetSemantics { }
-                    .pointerInput(onReset, onSettings) {
-                        detectTapGestures(onDoubleTap = { onReset() }, onLongPress = { onSettings() })
+                    .pointerInput(onSettings) {
+                        detectTapGestures(onLongPress = { onSettings() })
                     }, contentAlignment = Alignment.Center) {
                     Text("—   ◇   —", color = Gold.copy(alpha = .32f), fontSize = 11.sp, letterSpacing = 3.sp)
                 }
@@ -176,7 +206,3 @@ private fun RehearsalOverlay(state: TableState, zone: ExtractionZone, modifier: 
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 100.dp))
     }
 }
-
-
-
-
