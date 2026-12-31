@@ -1,0 +1,2 @@
+deaa6eb4737a36e50b19b43cfbfda3b5c92444a046a39eaa0875e79c1d06bbc6  AtelierCards-2.5.0-preview.apk
+80ad2c1a55f20886ce4b292fc3cf695ae589253f7bb61a0b1c203a1a142a6ac8  AtelierCards-2.5.0-debug.apk
